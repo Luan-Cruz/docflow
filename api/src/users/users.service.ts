@@ -1,22 +1,24 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '../generated/prisma/client';
 
 @Injectable()
 export class UsersService {
-  private users = [
-    { id: 1, name: 'Luan' },
-    { id: 2, name: 'Vinicius' },
-  ];
-  private nextId = 3;
-  findAll() {
-    return this.users;
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findAll() {
+    return await this.prisma.user.findMany();
   }
 
-  count() {
-    return { total: this.findAll().length };
+  async count() {
+    const total = await this.prisma.user.count();
+    return { total };
   }
 
-  findOne(id: number) {
-    const user = this.findAll().find((user) => user.id === id);
+  async findOne(id: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: id },
+    });
 
     if (!user) {
       throw new NotFoundException('Usuário não encontrado');
@@ -25,30 +27,44 @@ export class UsersService {
     return user;
   }
 
-  create(name: string) {
-    const newUser = {
-      id: this.nextId++,
-      name: name,
-    };
-
-    this.users.push(newUser);
-
-    return newUser;
+  async create(name: string) {
+    return await this.prisma.user.create({
+      data: { name: name },
+    });
   }
 
-  update(id: number, name: string) {
-    const user = this.findOne(id);
+  async update(id: number, name: string) {
+    try {
+      return await this.prisma.user.update({
+        where: { id: id },
+        data: { name: name },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2025'
+      ) {
+        throw new NotFoundException('Usuário não encontrado');
+      }
 
-    user.name = name;
-
-    return user;
+      throw error;
+    }
   }
 
-  remove(id: number) {
-    const user = this.findOne(id);
+  async remove(id: number) {
+    try {
+      return await this.prisma.user.delete({
+        where: { id: id },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2025'
+      ) {
+        throw new NotFoundException('Usuário não encontrado');
+      }
 
-    this.users = this.users.filter((item) => item.id !== id);
-
-    return user;
+      throw error;
+    }
   }
 }

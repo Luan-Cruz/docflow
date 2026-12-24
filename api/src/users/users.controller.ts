@@ -20,6 +20,10 @@ export class UsersController {
   findAll() {
     return this.usersService.findAll();
   }
+  @Get('total')
+  count() {
+    return this.usersService.count();
+  }
 
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number) {
