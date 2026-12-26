@@ -25,7 +25,7 @@ async function ProtectedLayout({ children }: { children: ReactNode }) {
           </ListItem>
           {menu.map(item => (
             <ListItem key={item.key} sx={{ borderRadius: 2, opacity: 0.8 }}>
-              {item.key === 'users' ? <Link href="/dashboard/users" style={{ display: 'block', width: '100%', padding: '8px 0' }}>{item.label}</Link> : <ListItemText primary={item.label} secondary="Em breve" slotProps={{ secondary: { sx: { color: '#FED7AA' } } }} />}
+              {['users', 'profiles'].includes(item.key) ? <Link href={`/dashboard/${item.key}`} style={{ display: 'block', width: '100%', padding: '8px 0' }}>{item.label}</Link> : <ListItemText primary={item.label} secondary="Em breve" slotProps={{ secondary: { sx: { color: '#FED7AA' } } }} />}
             </ListItem>
           ))}
         </List>
