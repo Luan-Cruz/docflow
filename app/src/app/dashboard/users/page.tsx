@@ -11,6 +11,7 @@ async function ProtectedUsers() {
     canView: permission.canView, canCreate: permission.canCreate,
     canEdit: permission.canEdit, canDelete: permission.canDelete,
     canManageAccess: access?.canEdit === true,
+    canManageSectors: permission.canEdit && access?.canEdit === true && user.profile?.name === 'Administrador' && user.profile.permissions.some(p => p.screen.key === 'sectors' && p.canView),
   }} />;
 }
 export default function UsersPage() {

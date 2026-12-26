@@ -1,4 +1,5 @@
 export type Profile = { id: number; name: string };
+export type UserSector = { sectorId: number; sector: { id: number; name: string; active: boolean } };
 export type User = {
   id: number;
   name: string;
@@ -6,6 +7,7 @@ export type User = {
   active: boolean;
   profileId: number | null;
   profile: Profile | null;
+  sectors: UserSector[];
   createdAt: string;
   updatedAt: string;
 };
@@ -15,4 +17,5 @@ export type UserPermissions = {
   canEdit: boolean;
   canDelete: boolean;
   canManageAccess: boolean;
+  canManageSectors: boolean;
 };

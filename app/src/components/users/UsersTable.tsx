@@ -2,7 +2,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import axios from 'axios';
 import { useRouter } from 'next/navigation';
-import { Box, Typography, Button, TextField, Alert, Card, Table, TableBody, TableCell, TableHead, TableRow, TableContainer, Chip, Dialog, DialogTitle, DialogContent, DialogActions, Stack, CircularProgress, MenuItem, Switch, FormControlLabel } from '@mui/material';
+import { Box, Typography, Button, TextField, Alert, Card, Table, TableBody, TableCell, TableHead, TableRow, TableContainer, Chip, Dialog, DialogTitle, DialogContent, DialogActions, Stack, CircularProgress, MenuItem, Switch, FormControlLabel, Checkbox, FormGroup } from '@mui/material';
+import type { Sector } from '../../types/sector';
 import type { User, UserPermissions, Profile } from '../../types/user';
 
 function errorMessage(error: unknown) {
@@ -11,7 +12,7 @@ function errorMessage(error: unknown) {
     if (typeof message === 'string') return message;
     if (Array.isArray(message)) return message.join(' ');
   }
-  return 'Não foi possível concluir a operação.';
+  return 'Não foi possÃvel concluir a operação.';
 }
 export default function UsersTable({ permissions, currentUserId }: { permissions: UserPermissions; currentUserId: number }) {
   const router = useRouter();
@@ -30,6 +31,9 @@ export default function UsersTable({ permissions, currentUserId }: { permissions
   const [password, setPassword] = useState('');
   const [active, setActive] = useState(false);
   const [profileId, setProfileId] = useState('');
+  const [sectors, setSectors] = useState<Sector[]>([]);
+  const [sectorsReady, setSectorsReady] = useState(false);
+  const [sectorIds, setSectorIds] = useState<number[]>([]);
   const canManage = permissions.canManageAccess;
   const isSelf = selected?.id === currentUserId;
 
@@ -43,12 +47,16 @@ export default function UsersTable({ permissions, currentUserId }: { permissions
     if (canManage) axios.get<Profile[]>('/api/profiles', { signal: controller.signal }).then(({ data }) => { setProfiles(data); setProfilesReady(true); }).catch(err => {
       if (!axios.isCancel(err)) setError(errorMessage(err));
     });
+    if (permissions.canManageSectors) axios.get<Sector[]>('/api/sectors', { signal: controller.signal }).then(({ data }) => { setSectors(data.filter(s => s.active)); setSectorsReady(true); }).catch(err => {
+      if (!axios.isCancel(err)) setSectorsReady(false);
+    });
     return () => controller.abort();
-  }, [router, canManage]);
+  }, [router, canManage, permissions.canManageSectors]);
 
   function open(next: 'create' | 'edit' | 'delete', user: User | null = null) {
     setSelected(user); setName(user?.name ?? ''); setEmail(user?.email ?? ''); setPassword('');
     setActive(user?.active ?? false); setProfileId(user?.profileId == null ? '' : String(user.profileId));
+    setSectorIds(user?.sectors.map(link => link.sectorId) ?? []);
     setError(''); setSuccess(''); setMode(next);
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -58,13 +66,20 @@ export default function UsersTable({ permissions, currentUserId }: { permissions
     try {
       if (mode === 'create') await axios.post('/api/users', { name: name.trim(), email: email.trim(), password });
       else if (mode === 'edit' && selected) {
-        const payload: { name: string; email?: string; active?: boolean; profileId?: number } = { name: name.trim() };
+        const payload: { name: string; email?: string; active?: boolean; profileId?: number; sectorIds?: number[] } = { name: name.trim() };
         if (canManage) {
           if (email.trim() !== (selected.email ?? '')) payload.email = email.trim();
           if (!isSelf) {
             if (active !== selected.active) payload.active = active;
             if (profileId && Number(profileId) !== selected.profileId) payload.profileId = Number(profileId);
             if (active && !profileId) throw new Error('Selecione um perfil antes de ativar a conta.');
+          }
+        }
+        if (permissions.canManageSectors && !isSelf && sectorsReady) {
+          const original = selected.sectors.map(link => link.sectorId);
+          if (original.length !== sectorIds.length || original.some(id => !sectorIds.includes(id))) {
+            if (sectorIds.some(id => !sectors.some(sector => sector.id === id))) throw new Error('Remova os setores inativos antes de salvar os novos vínculos.');
+            payload.sectorIds = sectorIds;
           }
         }
         await axios.patch(`/api/users/${selected.id}`, payload);
@@ -89,9 +104,9 @@ export default function UsersTable({ permissions, currentUserId }: { permissions
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
       <Card sx={{ p: 3 }}>
         <TextField label="Pesquisar usuário" value={search} onChange={e => setSearch(e.target.value)} fullWidth size="small" sx={{ mb: 2 }} />
-        {loading ? <CircularProgress /> : <TableContainer><Table><TableHead><TableRow><TableCell>Nome</TableCell><TableCell>E-mail</TableCell><TableCell>Perfil</TableCell><TableCell>Status</TableCell><TableCell align="right">Ações</TableCell></TableRow></TableHead><TableBody>
-          {filtered.map(user => <TableRow key={user.id}><TableCell>{user.name}</TableCell><TableCell>{user.email ?? '—'}</TableCell><TableCell>{user.profile?.name ?? 'Sem perfil'}</TableCell><TableCell><Chip size="small" label={user.active ? 'Ativo' : 'Inativo'} color={user.active ? 'success' : 'default'} /></TableCell><TableCell align="right"><Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>{permissions.canEdit && <Button size="small" onClick={() => open('edit', user)}>Editar</Button>}{permissions.canDelete && canManage && <Button size="small" color="error" disabled={user.id === currentUserId} onClick={() => open('delete', user)}>Excluir</Button>}</Stack></TableCell></TableRow>)}
-          {!filtered.length && <TableRow><TableCell colSpan={5} align="center">Nenhum usuário encontrado.</TableCell></TableRow>}
+        {loading ? <CircularProgress /> : <TableContainer><Table><TableHead><TableRow><TableCell>Nome</TableCell><TableCell>E-mail</TableCell><TableCell>Perfil</TableCell><TableCell>Setores</TableCell><TableCell>Status</TableCell><TableCell align="right">Ações</TableCell></TableRow></TableHead><TableBody>
+          {filtered.map(user => <TableRow key={user.id}><TableCell>{user.name}</TableCell><TableCell>{user.email ?? '—'}</TableCell><TableCell>{user.profile?.name ?? 'Sem perfil'}</TableCell><TableCell><Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 0.5 }}>{user.sectors.length ? user.sectors.map(link => <Chip key={link.sectorId} size="small" label={link.sector.name + (link.sector.active ? '' : ' (inativo)')} />) : 'Sem setor'}</Stack></TableCell><TableCell><Chip size="small" label={user.active ? 'Ativo' : 'Inativo'} color={user.active ? 'success' : 'default'} /></TableCell><TableCell align="right"><Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>{permissions.canEdit && <Button size="small" onClick={() => open('edit', user)}>Editar</Button>}{permissions.canDelete && canManage && <Button size="small" color="error" disabled={user.id === currentUserId} onClick={() => open('delete', user)}>Excluir</Button>}</Stack></TableCell></TableRow>)}
+          {!filtered.length && <TableRow><TableCell colSpan={6} align="center">Nenhum usuário encontrado.</TableCell></TableRow>}
         </TableBody></Table></TableContainer>}
       </Card>
       <Dialog open={mode !== null} onClose={() => { if (!busy) { setMode(null); setPassword(''); } }} fullWidth maxWidth="sm">
@@ -101,9 +116,9 @@ export default function UsersTable({ permissions, currentUserId }: { permissions
             {error && <Alert severity="error">{error}</Alert>}
             {mode === 'delete' ? <Typography>Confirma a exclusão de {selected?.name}? Esta ação não pode ser desfeita.</Typography> : <TextField label="Nome" required value={name} onChange={e => setName(e.target.value)} />}
             {(mode === 'create' || (mode === 'edit' && canManage)) && <TextField label="E-mail" type="email" required={mode === 'create' || active} value={email} onChange={e => setEmail(e.target.value)} />}
-            {mode === 'create' && <TextField label="Senha" type="password" autoComplete="new-password" required value={password} onChange={e => setPassword(e.target.value)} helperText="Mínimo de 8 caracteres." />}
+            {mode === 'create' && <TextField label="Senha" type="password" autoComplete="new-password" required value={password} onChange={e => setPassword(e.target.value)} helperText="MÃnimo de 8 caracteres." />}
             {mode === 'edit' && canManage && <>
-              {!profilesReady && !isSelf && <Alert severity="warning">Perfis indisponíveis. Recarregue a página para administrar acessos.</Alert>}
+              {!profilesReady && !isSelf && <Alert severity="warning">Perfis indisponÃveis. Recarregue a página para administrar acessos.</Alert>}
               <TextField select label="Perfil de acesso" value={profileId} disabled={isSelf || !profilesReady || busy} onChange={e => setProfileId(e.target.value)}>
                 <MenuItem value="" disabled>Selecione um perfil</MenuItem>
                 {profiles.map(profile => <MenuItem key={profile.id} value={String(profile.id)}>{profile.name}</MenuItem>)}
@@ -111,6 +126,12 @@ export default function UsersTable({ permissions, currentUserId }: { permissions
               </TextField>
               <FormControlLabel label="Usuário ativo" control={<Switch checked={active} disabled={isSelf || !profilesReady || busy} onChange={e => setActive(e.target.checked)} />} />
               {isSelf && <Alert severity="info">Você não pode alterar o perfil ou desativar sua própria conta.</Alert>}
+            </>}
+            {mode === 'edit' && permissions.canManageSectors && !isSelf && <>
+              <Typography sx={{ fontWeight: 600 }}>Setores vinculados</Typography>
+              {!sectorsReady ? <Alert severity="warning">Setores indisponíveis. Os vínculos atuais serão preservados.</Alert> : <FormGroup>
+                {[...sectors, ...(selected?.sectors.filter(link => !sectors.some(s => s.id === link.sectorId)).map(link => link.sector) ?? [])].map(sector => <FormControlLabel key={sector.id} label={sector.name + (sector.active ? '' : ' (inativo)')} control={<Checkbox checked={sectorIds.includes(sector.id)} disabled={busy || (!sector.active && !sectorIds.includes(sector.id))} onChange={(_, checked) => setSectorIds(prev => checked ? [...prev, sector.id] : prev.filter(id => id !== sector.id))} />} />)}
+              </FormGroup>}
             </>}
           </Stack></DialogContent>
           <DialogActions><Button disabled={busy} onClick={() => { setMode(null); setPassword(''); }}>Cancelar</Button><Button type="submit" variant="contained" color={mode === 'delete' ? 'error' : 'primary'} disabled={busy || (mode === 'create' && password.length < 8)}>{busy ? 'Aguarde...' : mode === 'delete' ? 'Excluir' : 'Salvar'}</Button></DialogActions>
