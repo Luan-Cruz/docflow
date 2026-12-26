@@ -19,7 +19,7 @@ async function ProtectedLayout({ children }: { children: ReactNode }) {
         <Typography variant="caption" sx={{ color: '#FED7AA', letterSpacing: 1 }}>MENU PRINCIPAL</Typography>
         <List component="nav" sx={{ mt: 1 }}>
           <ListItem disablePadding sx={{ mb: 1 }}><Link href="/dashboard" style={{ display: 'block', width: '100%', padding: '12px 16px', borderRadius: 12, background: '#EA580C', color: '#fff', fontWeight: 600 }}>Início</Link></ListItem>
-          {menu.map(item => <ListItem key={item.key} sx={{ borderRadius: 2, opacity: 0.8 }}>{['users', 'profiles', 'sectors'].includes(item.key) ? <Link href={`/dashboard/${item.key}`} style={{ display: 'block', width: '100%', padding: '8px 0' }}>{item.label}</Link> : <ListItemText primary={item.label} secondary="Em breve" slotProps={{ secondary: { sx: { color: '#FED7AA' } } }} />}</ListItem>)}
+          {menu.map(item => <ListItem key={item.key} sx={{ borderRadius: 2, opacity: 0.8 }}>{['users', 'profiles', 'sectors', 'documents'].includes(item.key) ? <Link href={`/dashboard/${item.key}`} style={{ display: 'block', width: '100%', padding: '8px 0' }}>{item.label}</Link> : <ListItemText primary={item.label} secondary="Em breve" slotProps={{ secondary: { sx: { color: '#FED7AA' } } }} />}</ListItem>)}
         </List><LogoutButton />
       </Box>
       <Box component="main" sx={{ flex: 1, minWidth: 0, p: { xs: 2, md: 4 } }}>
