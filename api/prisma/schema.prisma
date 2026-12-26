@@ -1,6 +1,6 @@
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
+  provider = "prisma-client"
+  output = "../src/generated/prisma"
   moduleFormat = "cjs"
 }
 
@@ -17,6 +17,8 @@ model User {
   profileId Int?
   profile Profile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
   sectors UserSector[]
+  documents Document[]
+  documentMovements DocumentMovement[]
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
   @@index([profileId])
@@ -68,6 +70,10 @@ model Sector {
   description String?
   active Boolean @default(true)
   users UserSector[]
+  currentDocuments Document[] @relation("CurrentSector")
+  originDocuments Document[] @relation("OriginSector")
+  outgoingMovements DocumentMovement[] @relation("MovementFrom")
+  incomingMovements DocumentMovement[] @relation("MovementTo")
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
   @@map("sectors")
@@ -83,4 +89,63 @@ model UserSector {
   @@unique([userId, sectorId])
   @@index([sectorId])
   @@map("user_sectors")
+}
+
+enum DocumentStatus {
+  DRAFT
+  PENDING_RECEIPT
+  RECEIVED
+}
+
+enum DocumentMovementType {
+  CREATED
+  SENT
+  RECEIVED
+  FORWARDED
+  RETURNED
+}
+
+model Document {
+  id Int @id @default(autoincrement())
+  title String
+  description String?
+  storagePath String @unique
+  fileName String
+  mimeType String
+  sizeBytes Int
+  status DocumentStatus @default(DRAFT)
+  createdById Int
+  originSectorId Int
+  currentSectorId Int
+  version Int @default(0)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  originSector Sector @relation("OriginSector", fields: [originSectorId], references: [id], onDelete: Restrict)
+  currentSector Sector @relation("CurrentSector", fields: [currentSectorId], references: [id], onDelete: Restrict)
+  movements DocumentMovement[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  @@index([createdById])
+  @@index([originSectorId])
+  @@index([currentSectorId, status])
+  @@map("documents")
+}
+
+model DocumentMovement {
+  id Int @id @default(autoincrement())
+  documentId Int
+  actorId Int
+  fromSectorId Int?
+  toSectorId Int
+  type DocumentMovementType
+  notes String?
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  fromSector Sector? @relation("MovementFrom", fields: [fromSectorId], references: [id], onDelete: Restrict)
+  toSector Sector @relation("MovementTo", fields: [toSectorId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  @@index([documentId, createdAt, id])
+  @@index([actorId])
+  @@index([fromSectorId])
+  @@index([toSectorId])
+  @@map("document_movements")
 }
