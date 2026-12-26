@@ -402,9 +402,9 @@ export default function DocumentsTable({ permissions }: { permissions: DocumentP
       </Card>
 
       <Dialog open={mode !== null} onClose={close} fullWidth maxWidth={mode === 'history' ? 'md' : 'sm'}>
-        <Box component="form" onSubmit={submit}>
-          <DialogTitle>{dialogTitle}</DialogTitle>
-          <DialogContent>
+        <Box component="form" onSubmit={submit} sx={{ display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
+          <DialogTitle sx={{ flexShrink: 0 }}>{dialogTitle}</DialogTitle>
+          <DialogContent dividers sx={{ minHeight: 0, overflowY: "auto" }}>
             <Stack spacing={2} sx={{ pt: 1 }}>
               {error && <Alert severity="error">{error}</Alert>}
               {mode === 'create' && (
@@ -463,7 +463,7 @@ export default function DocumentsTable({ permissions }: { permissions: DocumentP
               )}
             </Stack>
           </DialogContent>
-          <DialogActions>
+          <DialogActions sx={{ flexShrink: 0 }}>
             <Button disabled={busy} onClick={close}>{mode === 'history' ? 'Fechar' : 'Cancelar'}</Button>
             {mode && mode !== 'history' && (
               <Button type="submit" variant="contained" disabled={busy}>
