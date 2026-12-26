@@ -22,6 +22,12 @@ export class UsersService {
     active: true,
     profileId: true,
     profile: { select: { id: true, name: true } },
+    sectors: {
+      select: {
+        sectorId: true,
+        sector: { select: { id: true, name: true, active: true } },
+      },
+    },
     createdAt: true,
     updatedAt: true,
   } as const;
@@ -80,16 +86,32 @@ export class UsersService {
   }
 
   async update(id: number, dto: UpdateUserDto, actorId: number) {
-    if (id === actorId && (dto.active === false || dto.profileId !== undefined))
+    if (
+      id === actorId &&
+      (dto.active === false ||
+        dto.profileId !== undefined ||
+        dto.sectorIds !== undefined)
+    )
       throw new ForbiddenException(
-        'Não é permitido desativar ou alterar o perfil da própria conta',
+        'Não é permitido desativar ou alterar o perfil ou setores da própria conta',
       );
     if (
       dto.active !== undefined ||
       dto.profileId !== undefined ||
-      dto.email !== undefined
+      dto.email !== undefined ||
+      dto.sectorIds !== undefined
     )
       await this.requireAccessManagement(actorId);
+    if (dto.sectorIds !== undefined) {
+      const actor = await this.prisma.user.findUnique({
+        where: { id: actorId },
+        select: { active: true, profile: { select: { name: true } } },
+      });
+      if (!actor?.active || actor.profile?.name !== 'Administrador')
+        throw new ForbiddenException(
+          'Somente o Administrador pode alterar vínculos de setores',
+        );
+    }
     const current = await this.prisma.user.findUnique({
       where: { id },
       select: { active: true, profileId: true, email: true, password: true },
@@ -113,15 +135,37 @@ export class UsersService {
         'Para ativar a conta, informe e-mail, senha cadastrada e perfil',
       );
     try {
-      return await this.prisma.user.update({
-        where: { id },
-        data: {
-          name: dto.name,
-          email,
-          active: dto.active,
-          profileId: dto.profileId,
-        },
-        select: this.userSelect,
+      return await this.prisma.$transaction(async (tx) => {
+        if (dto.sectorIds !== undefined) {
+          const sectors = await tx.sector.findMany({
+            where: { id: { in: dto.sectorIds }, active: true },
+            select: { id: true },
+          });
+          if (sectors.length !== dto.sectorIds.length)
+            throw new BadRequestException(
+              'Um ou mais setores são inexistentes ou inativos',
+            );
+        }
+        return tx.user.update({
+          where: { id },
+          data: {
+            name: dto.name,
+            email,
+            active: dto.active,
+            profileId: dto.profileId,
+            ...(dto.sectorIds !== undefined
+              ? {
+                  sectors: {
+                    deleteMany: {},
+                    create: dto.sectorIds.map((sectorId) => ({
+                      sector: { connect: { id: sectorId } },
+                    })),
+                  },
+                }
+              : {}),
+          },
+          select: this.userSelect,
+        });
       });
     } catch (error) {
       this.handleError(error);
@@ -145,9 +189,9 @@ export class UsersService {
   private handleError(error: unknown): never {
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === 'P2002')
-        throw new ConflictException('E-mail já cadastrado');
+        throw new ConflictException('E-mail ou vínculo já cadastrado');
       if (error.code === 'P2025')
-        throw new NotFoundException('Usuário não encontrado');
+        throw new NotFoundException('Usuário ou referência não encontrada');
       if (error.code === 'P2003')
         throw new BadRequestException('Referência inválida');
     }

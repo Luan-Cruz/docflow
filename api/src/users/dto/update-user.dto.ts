@@ -7,6 +7,8 @@ import {
   IsInt,
   Min,
   ValidateIf,
+  IsArray,
+  ArrayUnique,
 } from 'class-validator';
 
 export class UpdateUserDto {
@@ -28,4 +30,11 @@ export class UpdateUserDto {
   @IsInt()
   @Min(1)
   profileId?: number;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  sectorIds?: number[];
 }
