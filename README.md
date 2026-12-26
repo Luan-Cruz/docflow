@@ -33,3 +33,7 @@ Sistema de tramitação de documentos entre setores, com controle de acesso base
 ## Status
 
 Em desenvolvimento.
+
+## Instalação e operação
+
+Consulte o [guia completo do DocFlow](docs/INSTALACAO.md) para configurar o ambiente, iniciar a aplicação, criar o primeiro administrador e executar os testes.
