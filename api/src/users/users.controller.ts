@@ -8,13 +8,17 @@ import {
   Param,
   ParseIntPipe,
   UseGuards,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator';
+
+type AuthenticatedRequest = Request & { user: { sub: number } };
 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('users')
@@ -41,22 +45,26 @@ export class UsersController {
 
   @Post()
   @RequirePermission('users', 'canCreate')
-  create(@Body() createUserDto: CreateUserDto) {
-    return this.usersService.create(createUserDto);
+  create(@Body() dto: CreateUserDto) {
+    return this.usersService.create(dto);
   }
 
   @Patch(':id')
   @RequirePermission('users', 'canEdit')
   update(
     @Param('id', ParseIntPipe) id: number,
-    @Body() updateUserDto: UpdateUserDto,
+    @Body() dto: UpdateUserDto,
+    @Req() request: AuthenticatedRequest,
   ) {
-    return this.usersService.update(id, updateUserDto.name);
+    return this.usersService.update(id, dto, request.user.sub);
   }
 
   @Delete(':id')
   @RequirePermission('users', 'canDelete')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.usersService.remove(id);
+  remove(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.usersService.remove(id, request.user.sub);
   }
 }
