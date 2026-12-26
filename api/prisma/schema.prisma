@@ -1,7 +1,6 @@
-
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
+  provider = "prisma-client"
+  output = "../src/generated/prisma"
   moduleFormat = "cjs"
 }
 
@@ -10,69 +9,143 @@ datasource db {
 }
 
 model User {
-  id        Int      @id @default(autoincrement())
-  name      String
-  email     String?  @unique
-  password  String?
-  active    Boolean  @default(false)
-
-  // Relacionamento com perfil
+  id Int @id @default(autoincrement())
+  name String
+  email String? @unique
+  password String?
+  active Boolean @default(false)
   profileId Int?
-  profile   Profile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
-
+  profile Profile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  sectors UserSector[]
+  documents Document[]
+  documentMovements DocumentMovement[]
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
-
   @@index([profileId])
   @@map("users")
 }
 
 model Profile {
-  id          Int      @id @default(autoincrement())
-  name        String   @unique
+  id Int @id @default(autoincrement())
+  name String @unique
   description String?
-
-  users       User[]
+  users User[]
   permissions ProfilePermission[]
-
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   @@map("profiles")
 }
 
 model Screen {
-  id          Int      @id @default(autoincrement())
-  name        String
-  key         String   @unique
+  id Int @id @default(autoincrement())
+  name String
+  key String @unique
   description String?
-
   permissions ProfilePermission[]
-
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   @@map("screens")
 }
 
 model ProfilePermission {
-  id        Int      @id @default(autoincrement())
-
+  id Int @id @default(autoincrement())
   profileId Int
-  screenId  Int
-
-  canView   Boolean  @default(false)
-  canCreate Boolean  @default(false)
-  canEdit   Boolean  @default(false)
-  canDelete Boolean  @default(false)
-
-  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  screen    Screen   @relation(fields: [screenId], references: [id], onDelete: Cascade)
-
+  screenId Int
+  canView Boolean @default(false)
+  canCreate Boolean @default(false)
+  canEdit Boolean @default(false)
+  canDelete Boolean @default(false)
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  screen Screen @relation(fields: [screenId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
   @@unique([profileId, screenId])
   @@index([screenId])
   @@map("profile_permissions")
+}
+
+model Sector {
+  id Int @id @default(autoincrement())
+  name String @unique
+  description String?
+  active Boolean @default(true)
+  users UserSector[]
+  currentDocuments Document[] @relation("CurrentSector")
+  originDocuments Document[] @relation("OriginSector")
+  outgoingMovements DocumentMovement[] @relation("MovementFrom")
+  incomingMovements DocumentMovement[] @relation("MovementTo")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  @@map("sectors")
+}
+
+model UserSector {
+  id Int @id @default(autoincrement())
+  userId Int
+  sectorId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sector Sector @relation(fields: [sectorId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  @@unique([userId, sectorId])
+  @@index([sectorId])
+  @@map("user_sectors")
+}
+
+enum DocumentStatus {
+  DRAFT
+  PENDING_RECEIPT
+  RECEIVED
+}
+
+enum DocumentMovementType {
+  CREATED
+  SENT
+  RECEIVED
+  FORWARDED
+  RETURNED
+}
+
+model Document {
+  id Int @id @default(autoincrement())
+  title String
+  description String?
+  storagePath String @unique
+  fileName String
+  mimeType String
+  sizeBytes Int
+  status DocumentStatus @default(DRAFT)
+  createdById Int
+  originSectorId Int
+  currentSectorId Int
+  version Int @default(0)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  originSector Sector @relation("OriginSector", fields: [originSectorId], references: [id], onDelete: Restrict)
+  currentSector Sector @relation("CurrentSector", fields: [currentSectorId], references: [id], onDelete: Restrict)
+  movements DocumentMovement[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  @@index([createdById])
+  @@index([originSectorId])
+  @@index([currentSectorId, status])
+  @@map("documents")
+}
+
+model DocumentMovement {
+  id Int @id @default(autoincrement())
+  documentId Int
+  actorId Int
+  fromSectorId Int?
+  toSectorId Int
+  type DocumentMovementType
+  notes String?
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  fromSector Sector? @relation("MovementFrom", fields: [fromSectorId], references: [id], onDelete: Restrict)
+  toSector Sector @relation("MovementTo", fields: [toSectorId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  @@index([documentId, createdAt, id])
+  @@index([actorId])
+  @@index([fromSectorId])
+  @@index([toSectorId])
+  @@map("document_movements")
 }

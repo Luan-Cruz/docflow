@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import { Test, TestingModule } from '@nestjs/testing';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
@@ -6,6 +7,9 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 
 describe('UsersController', () => {
   let controller: UsersController;
+  const request = { user: { sub: 3 } } as Request & {
+    user: { sub: number };
+  };
 
   const usersServiceMock = {
     findAll: jest.fn(),
@@ -104,13 +108,11 @@ describe('UsersController', () => {
 
     usersServiceMock.update.mockResolvedValue(user);
 
-    const result = await controller.update(1, {
-      name: 'Luan Cruz',
-    });
+    const result = await controller.update(1, { name: 'Luan Cruz' }, request);
 
     expect(result).toEqual(user);
 
-    expect(usersServiceMock.update).toHaveBeenCalledWith(1, 'Luan Cruz');
+    expect(usersServiceMock.update).toHaveBeenCalledWith(1, { name: 'Luan Cruz' }, 3);
   });
 
   it('deve excluir um usuário', async () => {
@@ -118,9 +120,9 @@ describe('UsersController', () => {
 
     usersServiceMock.remove.mockResolvedValue(user);
 
-    const result = await controller.remove(1);
+    const result = await controller.remove(1, request);
 
     expect(result).toEqual(user);
-    expect(usersServiceMock.remove).toHaveBeenCalledWith(1);
+    expect(usersServiceMock.remove).toHaveBeenCalledWith(1, 3);
   });
 });
