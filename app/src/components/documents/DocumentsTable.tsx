@@ -37,6 +37,8 @@ import type {
 
 type Mode = 'create' | 'history' | DocumentAction;
 
+const maxUploadMb = process.env.NEXT_PUBLIC_MAX_UPLOAD_MB === '4' ? 4 : 10;
+
 const statuses: Record<DocumentStatus, { label: string; color: 'default' | 'warning' | 'success' }> = {
   DRAFT: { label: 'Rascunho', color: 'default' },
   PENDING_RECEIPT: { label: 'Aguardando recebimento', color: 'warning' },
@@ -227,8 +229,8 @@ export default function DocumentsTable({ permissions }: { permissions: DocumentP
       setError('Informe o título, o setor de origem e o PDF.');
       return;
     }
-    if (mode === 'create' && file && file.size > 10 * 1024 * 1024) {
-      setError('O PDF deve ter até 10 MB.');
+    if (mode === 'create' && file && file.size > maxUploadMb * 1024 * 1024) {
+      setError(`O PDF deve ter até ${maxUploadMb} MB.`);
       return;
     }
     if (mode !== 'create' && !selected) return;
@@ -417,7 +419,7 @@ export default function DocumentsTable({ permissions }: { permissions: DocumentP
                   <Box sx={{ border: '1px dashed #EA580C', borderRadius: 2, p: 2, bgcolor: '#FFF7ED' }}>
                     <Typography sx={{ fontWeight: 600, mb: 1 }}>Arquivo PDF</Typography>
                     <input type="file" accept=".pdf,application/pdf" aria-label="Selecionar PDF" required onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>Tamanho máximo: 10 MB.</Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>Tamanho máximo: {maxUploadMb} MB.</Typography>
                   </Box>
                 </>
               )}
