@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { Prisma } from '../src/generated/prisma/client';
 import * as bcrypt from 'bcrypt';
+import { StorageService } from '../src/storage/storage.service';
 
 describe('DocFlow API (e2e)', () => {
   let app: INestApplication<App>;
@@ -26,7 +27,30 @@ describe('DocFlow API (e2e)', () => {
     password: 'SenhaTeste123',
   };
 
+  const storageMock = {
+    upload: jest.fn(),
+    createSignedUrl: jest.fn(),
+    remove: jest.fn(),
+  };
+
   const prismaMock = {
+    $transaction: jest.fn(),
+    sector: {
+      findFirst: jest.fn(),
+      findMany: jest.fn(),
+    },
+    document: {
+      findMany: jest.fn(),
+      findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
+      create: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    documentMovement: {
+      findFirst: jest.fn(),
+      create: jest.fn(),
+    },
     user: {
       findMany: jest.fn(),
       findUnique: jest.fn(),
@@ -44,6 +68,7 @@ describe('DocFlow API (e2e)', () => {
       email: loginDto.email,
       password: passwordHash,
       active: true,
+      profileId: 1,
       profile: {
         id: 1,
         name: 'Administrador',
@@ -57,6 +82,13 @@ describe('DocFlow API (e2e)', () => {
               key: 'users',
             },
           },
+          ...['user_access', 'documents', 'sectors', 'profiles'].map((key) => ({
+            canView: true,
+            canCreate: true,
+            canEdit: true,
+            canDelete: false,
+            screen: { key },
+          })),
         ],
       },
     };
@@ -72,15 +104,22 @@ describe('DocFlow API (e2e)', () => {
     jest.resetAllMocks();
 
     prismaMock.user.findUnique.mockResolvedValue(createAdmin());
+    prismaMock.user.count.mockResolvedValue(0);
+    prismaMock.$transaction.mockImplementation(
+      (operation: (tx: typeof prismaMock) => Promise<unknown>) =>
+        operation(prismaMock),
+    );
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     })
       .overrideProvider(PrismaService)
       .useValue(prismaMock)
+      .overrideProvider(StorageService)
+      .useValue(storageMock)
       .compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication({ logger: false });
 
     app.useGlobalPipes(
       new ValidationPipe({
@@ -457,7 +496,7 @@ describe('DocFlow API (e2e)', () => {
       .send({ name: 'Pedro' })
       .expect(404)
       .expect({
-        message: 'Usuário não encontrado',
+        message: 'Usuário ou referência não encontrada',
         error: 'Not Found',
         statusCode: 404,
       });
@@ -479,7 +518,7 @@ describe('DocFlow API (e2e)', () => {
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(404)
       .expect({
-        message: 'Usuário não encontrado',
+        message: 'Usuário ou referência não encontrada',
         error: 'Not Found',
         statusCode: 404,
       });
@@ -514,6 +553,151 @@ describe('DocFlow API (e2e)', () => {
         statusCode: 500,
         message: 'Internal server error',
       });
+  });
+
+  // DOCUMENTOS: integração HTTP com guards reais e banco/Storage simulados
+
+  const pdf = Buffer.from('%PDF-1.4\nDocumento fictício de teste');
+  const doc = {
+    id: 1,
+    title: 'Documento de teste',
+    status: 'DRAFT',
+    currentSectorId: 2,
+    version: 0,
+  };
+  const accessFilter = {
+    currentSector: {
+      active: true,
+      users: { some: { userId: 3, user: { active: true } } },
+    },
+  };
+
+  it('/documents (GET) - deve rejeitar acesso sem token', async () => {
+    await request(app.getHttpServer()).get('/documents').expect(401);
+    expect(prismaMock.document.findMany).not.toHaveBeenCalled();
+  });
+
+  it('/documents (GET) - deve restringir a consulta ao setor do usuário', async () => {
+    prismaMock.document.findMany.mockResolvedValue([doc]);
+    await request(app.getHttpServer()).get('/documents')
+      .set('Authorization', `Bearer ${accessToken}`).expect(200).expect([doc]);
+    expect(prismaMock.document.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: accessFilter }),
+    );
+  });
+
+  it('/documents (POST) - deve cadastrar PDF usando multipart', async () => {
+    prismaMock.sector.findFirst.mockResolvedValue({ id: 2 });
+    storageMock.upload.mockResolvedValue('teste.pdf');
+    prismaMock.document.create.mockResolvedValue(doc);
+    await request(app.getHttpServer()).post('/documents')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .field('title', doc.title)
+      .field('originSectorId', '2')
+      .attach('file', pdf, { filename: 'teste.pdf', contentType: 'application/pdf' })
+      .expect(201).expect(doc);
+    expect(storageMock.upload).toHaveBeenCalledWith(pdf, 'application/pdf');
+    expect(prismaMock.documentMovement.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('/documents (POST) - deve impedir upload fora do setor', async () => {
+    prismaMock.sector.findFirst.mockResolvedValue(null);
+    await request(app.getHttpServer()).post('/documents')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .field('title', doc.title)
+      .field('originSectorId', '2')
+      .attach('file', pdf, { filename: 'teste.pdf', contentType: 'application/pdf' })
+      .expect(403);
+    expect(storageMock.upload).not.toHaveBeenCalled();
+    expect(prismaMock.document.create).not.toHaveBeenCalled();
+  });
+
+  it('/documents (POST) - deve rejeitar a falta do arquivo', async () => {
+    await request(app.getHttpServer()).post('/documents')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .field('title', doc.title)
+      .field('originSectorId', '2')
+      .expect(400);
+    expect(storageMock.upload).not.toHaveBeenCalled();
+  });
+
+  it('/documents/1/download (GET) - deve negar link a outro setor', async () => {
+    prismaMock.document.findFirst.mockResolvedValue(null);
+    await request(app.getHttpServer()).get('/documents/1/download')
+      .set('Authorization', `Bearer ${accessToken}`).expect(404);
+    expect(prismaMock.document.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 1, ...accessFilter } }),
+    );
+    expect(storageMock.createSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it('/documents/1/download (GET) - deve gerar o link quando autorizado', async () => {
+    prismaMock.document.findFirst.mockResolvedValue({ storagePath: 'teste.pdf', fileName: 'teste.pdf' });
+    storageMock.createSignedUrl.mockResolvedValue('https://example.com/temporario');
+    await request(app.getHttpServer()).get('/documents/1/download')
+      .set('Authorization', `Bearer ${accessToken}`).expect(200)
+      .expect({ url: 'https://example.com/temporario', expiresIn: 60, fileName: 'teste.pdf' });
+  });
+
+  it('/documents/1/history (GET) - deve bloquear histórico de outro setor', async () => {
+    prismaMock.document.findFirst.mockResolvedValue(null);
+    await request(app.getHttpServer()).get('/documents/1/history')
+      .set('Authorization', `Bearer ${accessToken}`).expect(404);
+    expect(prismaMock.document.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 1, ...accessFilter } }),
+    );
+  });
+
+  it('/documents/1/receive (POST) - deve rejeitar perfil sem edição', async () => {
+    const actor = createAdmin();
+    const permission = actor.profile.permissions.find(p => p.screen.key === 'documents');
+    if (!permission) throw new Error('Permissão de teste ausente');
+    permission.canEdit = false;
+    prismaMock.user.findUnique.mockResolvedValue(actor);
+    await request(app.getHttpServer()).post('/documents/1/receive')
+      .set('Authorization', `Bearer ${accessToken}`).send({ version: 1 }).expect(403);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('/documents/1/send (POST) - deve impedir envio de documento de outro setor', async () => {
+    prismaMock.document.findFirst.mockResolvedValue(null);
+    await request(app.getHttpServer()).post('/documents/1/send')
+      .set('Authorization', `Bearer ${accessToken}`).send({ version: 0, toSectorId: 3 }).expect(404);
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('/documents/1/send (POST) - deve rejeitar versão desatualizada', async () => {
+    prismaMock.document.findFirst.mockResolvedValue({ ...doc, version: 1 });
+    await request(app.getHttpServer()).post('/documents/1/send')
+      .set('Authorization', `Bearer ${accessToken}`).send({ version: 0, toSectorId: 3 }).expect(409);
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('/documents/1/send (POST) - deve enviar e registrar o histórico', async () => {
+    prismaMock.document.findFirst.mockResolvedValue(doc);
+    prismaMock.sector.findFirst.mockResolvedValue({ id: 3 });
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 });
+    const moved = { ...doc, currentSectorId: 3, version: 1, status: 'PENDING_RECEIPT' };
+    prismaMock.document.findUniqueOrThrow.mockResolvedValue(moved);
+    await request(app.getHttpServer()).post('/documents/1/send')
+      .set('Authorization', `Bearer ${accessToken}`).send({ version: 0, toSectorId: 3 }).expect(200).expect(moved);
+    expect(prismaMock.documentMovement.create).toHaveBeenCalledWith({
+      data: { documentId: 1, actorId: 3, fromSectorId: 2, toSectorId: 3, type: 'SENT', notes: null },
+    });
+  });
+
+  it('/auth/me (GET) - deve retornar somente dados da sessão', async () => {
+    const original = createAdmin();
+    const { password: _password, profileId: _profileId, ...safe } = original;
+    prismaMock.user.findUnique.mockResolvedValue(safe);
+    await request(app.getHttpServer()).get('/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`).expect(200).expect(safe);
+    expect(prismaMock.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 3 },
+        select: expect.not.objectContaining({ password: true }),
+      }),
+    );
   });
 
   afterEach(async () => {

@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '../generated/prisma/client';
@@ -17,6 +18,14 @@ describe('UsersService', () => {
     name: true,
     email: true,
     active: true,
+    profileId: true,
+    profile: { select: { id: true, name: true } },
+    sectors: {
+      select: {
+        sectorId: true,
+        sector: { select: { id: true, name: true, active: true } },
+      },
+    },
     createdAt: true,
     updatedAt: true,
   };
@@ -29,7 +38,19 @@ describe('UsersService', () => {
 
   const passwordMatcher: unknown = expect.any(String);
 
+  const actorId = 3;
+  const currentUser = {
+    active: true,
+    profileId: 1,
+    email: 'luan@example.com',
+    password: 'hash-simulado',
+    profile: { name: 'Administrador', permissions: [{ id: 1 }] },
+  };
+
   const prismaMock = {
+    $transaction: jest.fn(),
+    profile: { findUnique: jest.fn() },
+    sector: { findMany: jest.fn() },
     user: {
       findMany: jest.fn(),
       findUnique: jest.fn(),
@@ -42,6 +63,11 @@ describe('UsersService', () => {
 
   beforeEach(async () => {
     jest.resetAllMocks();
+    prismaMock.user.findUnique.mockResolvedValue(currentUser);
+    prismaMock.$transaction.mockImplementation(
+      (operation: (tx: typeof prismaMock) => Promise<unknown>) =>
+        operation(prismaMock),
+    );
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -188,17 +214,17 @@ describe('UsersService', () => {
       name: 'Luan Cruz',
     });
 
-    const user = await service.update(1, 'Luan Cruz');
+    const user = await service.update(1, { name: 'Luan Cruz' }, actorId);
 
     expect(user.name).toBe('Luan Cruz');
 
     expect(prismaMock.user.update).toHaveBeenCalledWith({
       where: { id: 1 },
-      data: { name: 'Luan Cruz' },
+      data: { name: 'Luan Cruz', email: undefined, active: undefined, profileId: undefined },
       select: userSelect,
     });
 
-    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('deve excluir um usuário', async () => {
@@ -209,7 +235,7 @@ describe('UsersService', () => {
 
     prismaMock.user.delete.mockResolvedValue(user);
 
-    const result = await service.remove(1);
+    const result = await service.remove(1, actorId);
 
     expect(result).toEqual(user);
 
@@ -218,7 +244,7 @@ describe('UsersService', () => {
       select: userSelect,
     });
 
-    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('deve lançar uma exceção quando o usuário não existir', async () => {
@@ -238,7 +264,7 @@ describe('UsersService', () => {
 
     prismaMock.user.update.mockRejectedValue(error);
 
-    await expect(service.update(999, 'Pedro')).rejects.toThrow(
+    await expect(service.update(999, { name: 'Pedro' }, actorId)).rejects.toThrow(
       NotFoundException,
     );
   });
@@ -254,7 +280,7 @@ describe('UsersService', () => {
 
     prismaMock.user.delete.mockRejectedValue(error);
 
-    await expect(service.remove(999)).rejects.toThrow(NotFoundException);
+    await expect(service.remove(999, actorId)).rejects.toThrow(NotFoundException);
   });
 
   it('deve propagar erros inesperados durante a atualização', async () => {
@@ -262,7 +288,7 @@ describe('UsersService', () => {
 
     prismaMock.user.update.mockRejectedValue(error);
 
-    await expect(service.update(1, 'Pedro')).rejects.toBe(error);
+    await expect(service.update(1, { name: 'Pedro' }, actorId)).rejects.toBe(error);
   });
 
   it('deve propagar erros inesperados durante a exclusão', async () => {
@@ -270,10 +296,10 @@ describe('UsersService', () => {
 
     prismaMock.user.delete.mockRejectedValue(error);
 
-    await expect(service.remove(1)).rejects.toBe(error);
+    await expect(service.remove(1, actorId)).rejects.toBe(error);
   });
 
-  it('deve propagar outros erros conhecidos do Prisma na atualização', async () => {
+  it('deve tratar P2002 durante a atualização', async () => {
     const error = new Prisma.PrismaClientKnownRequestError(
       'Violação de restrição de unicidade',
       {
@@ -284,10 +310,10 @@ describe('UsersService', () => {
 
     prismaMock.user.update.mockRejectedValue(error);
 
-    await expect(service.update(1, 'Pedro')).rejects.toBe(error);
+    await expect(service.update(1, { name: 'Pedro' }, actorId)).rejects.toThrow(ConflictException);
   });
 
-  it('deve propagar outros erros conhecidos do Prisma na exclusão', async () => {
+  it('deve tratar P2003 durante a exclusão', async () => {
     const error = new Prisma.PrismaClientKnownRequestError(
       'Violação de chave estrangeira',
       {
@@ -298,7 +324,7 @@ describe('UsersService', () => {
 
     prismaMock.user.delete.mockRejectedValue(error);
 
-    await expect(service.remove(1)).rejects.toBe(error);
+    await expect(service.remove(1, actorId)).rejects.toThrow(BadRequestException);
   });
 
   it('deve retornar o total de usuários', async () => {
@@ -308,5 +334,77 @@ describe('UsersService', () => {
 
     expect(result).toEqual({ total: 2 });
     expect(prismaMock.user.count).toHaveBeenCalledTimes(1);
+  });
+
+  it('deve impedir que o usuário exclua a própria conta', async () => {
+    await expect(service.remove(actorId, actorId)).rejects.toThrow(ForbiddenException);
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+  });
+
+  it('deve impedir que o usuário altere os próprios setores, perfil ou status para inativo', async () => {
+    for (const dto of [{ sectorIds: [2] }, { profileId: 2 }, { active: false }]) {
+      await expect(service.update(actorId, dto, actorId)).rejects.toThrow(ForbiddenException);
+    }
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it('deve bloquear alteração de acessos sem permissão', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      ...currentUser, profile: { permissions: [] },
+    });
+    await expect(service.update(1, { active: false }, actorId)).rejects.toThrow(ForbiddenException);
+    await expect(service.remove(1, actorId)).rejects.toThrow(ForbiddenException);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+  });
+
+  it('deve bloquear vínculo de setor por perfil diferente de Administrador', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      ...currentUser, profile: { name: 'Operador', permissions: [{ id: 1 }] },
+    });
+    await expect(service.update(1, { sectorIds: [2] }, actorId)).rejects.toThrow(ForbiddenException);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it('deve atualizar os vínculos de setores em uma transação', async () => {
+    prismaMock.sector.findMany.mockResolvedValue([{ id: 2 }, { id: 3 }]);
+    prismaMock.user.update.mockResolvedValue({ id: 1 });
+    await service.update(1, { sectorIds: [2, 3] }, actorId);
+    expect(prismaMock.sector.findMany).toHaveBeenCalledWith({
+      where: { id: { in: [2, 3] }, active: true },
+      select: { id: true },
+    });
+    expect(prismaMock.user.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: {
+        name: undefined, email: undefined, active: undefined, profileId: undefined,
+        sectors: {
+          deleteMany: {},
+          create: [{ sector: { connect: { id: 2 } } }, { sector: { connect: { id: 3 } } }],
+        },
+      },
+      select: userSelect,
+    });
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('deve rejeitar setor inexistente ou inativo', async () => {
+    prismaMock.sector.findMany.mockResolvedValue([]);
+    await expect(service.update(1, { sectorIds: [2] }, actorId)).rejects.toThrow(BadRequestException);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it('deve rejeitar ativação sem perfil ou senha', async () => {
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(currentUser)
+      .mockResolvedValueOnce({ ...currentUser, active: false, profileId: null, password: null });
+    await expect(service.update(1, { active: true }, actorId)).rejects.toThrow(BadRequestException);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+  });
+
+  it('deve rejeitar atualização de usuário que não existe antes de gravar', async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    await expect(service.update(999, { name: 'Pedro' }, actorId)).rejects.toThrow(NotFoundException);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
   });
 });
