@@ -1,13 +1,30 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { Prisma } from '../src/generated/prisma/client';
+import * as bcrypt from 'bcrypt';
 
-describe('AppController (e2e)', () => {
+describe('DocFlow API (e2e)', () => {
   let app: INestApplication<App>;
+  let accessToken: string;
+  let passwordHash: string;
+
+  const originalJwtSecret = process.env.JWT_SECRET;
+
+  const loginDto = {
+    email: 'luan@example.com',
+    password: 'SenhaTeste123',
+  };
+
+  const createUserDto = {
+    name: 'Pedro',
+    email: 'pedro@example.com',
+    password: 'SenhaTeste123',
+  };
 
   const prismaMock = {
     user: {
@@ -20,8 +37,41 @@ describe('AppController (e2e)', () => {
     },
   };
 
+  function createAdmin() {
+    return {
+      id: 3,
+      name: 'Luan',
+      email: loginDto.email,
+      password: passwordHash,
+      active: true,
+      profile: {
+        id: 1,
+        name: 'Administrador',
+        permissions: [
+          {
+            canView: true,
+            canCreate: true,
+            canEdit: true,
+            canDelete: true,
+            screen: {
+              key: 'users',
+            },
+          },
+        ],
+      },
+    };
+  }
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = 'docflow-chave-exclusiva-para-testes-e2e';
+
+    passwordHash = await bcrypt.hash(loginDto.password, 4);
+  });
+
   beforeEach(async () => {
     jest.resetAllMocks();
+
+    prismaMock.user.findUnique.mockResolvedValue(createAdmin());
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -40,28 +90,221 @@ describe('AppController (e2e)', () => {
     );
 
     await app.init();
+
+    const jwtService = app.get(JwtService);
+
+    accessToken = await jwtService.signAsync({
+      sub: 3,
+      email: loginDto.email,
+    });
   });
 
-  it('/ (GET)', () => {
+  // ROTA PRINCIPAL
+
+  it('/ (GET) - deve retornar Hello World', () => {
     return request(app.getHttpServer())
       .get('/')
       .expect(200)
       .expect('Hello World!');
   });
 
+  // AUTENTICAÇÃO
+
+  it('/auth/login (POST) - deve autenticar um usuário', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send(loginDto)
+      .expect(200);
+
+    interface LoginResponse {
+      access_token: string;
+      user: {
+        id: number;
+        name: string;
+        email: string;
+      };
+    }
+
+    interface JwtPayload {
+      sub: number;
+      email: string;
+    }
+
+    const body = response.body as LoginResponse;
+
+    expect(typeof body.access_token).toBe('string');
+
+    expect(body.user).toEqual({
+      id: 3,
+      name: 'Luan',
+      email: loginDto.email,
+    });
+
+    expect(body.user).not.toHaveProperty('password');
+
+    const jwtService = app.get(JwtService);
+
+    const payload = await jwtService.verifyAsync<JwtPayload>(body.access_token);
+
+    expect(payload.sub).toBe(3);
+
+    await request(app.getHttpServer())
+      .get('/users/total')
+      .set('Authorization', `Bearer ${body.access_token}`)
+      .expect(200);
+  });
+
+  it('/auth/login (POST) - deve rejeitar senha incorreta', () => {
+    return request(app.getHttpServer())
+      .post('/auth/login')
+      .send({
+        ...loginDto,
+        password: 'SenhaIncorreta',
+      })
+      .expect(401);
+  });
+
+  it('/auth/login (POST) - deve rejeitar usuário inexistente', () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+
+    return request(app.getHttpServer())
+      .post('/auth/login')
+      .send(loginDto)
+      .expect(401);
+  });
+
+  it('/auth/login (POST) - deve rejeitar usuário inativo', () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      ...createAdmin(),
+      active: false,
+    });
+
+    return request(app.getHttpServer())
+      .post('/auth/login')
+      .send(loginDto)
+      .expect(401);
+  });
+
+  it('/auth/login (POST) - deve rejeitar dados incompletos', () => {
+    return request(app.getHttpServer())
+      .post('/auth/login')
+      .send({
+        email: loginDto.email,
+      })
+      .expect(400);
+  });
+
+  // AUTORIZAÇÃO
+
+  it('/users (GET) - deve bloquear acesso sem token', async () => {
+    await request(app.getHttpServer()).get('/users').expect(401);
+
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('/users (GET) - deve bloquear token inválido', async () => {
+    await request(app.getHttpServer())
+      .get('/users')
+      .set('Authorization', 'Bearer token-invalido')
+      .expect(401);
+
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('/users (GET) - deve bloquear token expirado', async () => {
+    const jwtService = app.get(JwtService);
+
+    const expiredToken = await jwtService.signAsync(
+      {
+        sub: 3,
+        email: loginDto.email,
+      },
+      {
+        expiresIn: -1,
+      },
+    );
+
+    await request(app.getHttpServer())
+      .get('/users')
+      .set('Authorization', `Bearer ${expiredToken}`)
+      .expect(401);
+
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('/users (GET) - deve bloquear usuário sem perfil', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      ...createAdmin(),
+      profile: null,
+    });
+
+    await request(app.getHttpServer())
+      .get('/users')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(403);
+
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('/users (GET) - deve bloquear usuário sem permissão', async () => {
+    const admin = createAdmin();
+
+    admin.profile.permissions[0].canView = false;
+
+    prismaMock.user.findUnique.mockResolvedValue(admin);
+
+    await request(app.getHttpServer())
+      .get('/users')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(403);
+
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('/users (GET) - deve bloquear usuário desativado após login', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      ...createAdmin(),
+      active: false,
+    });
+
+    await request(app.getHttpServer())
+      .get('/users')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(401);
+
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('/users/1 (DELETE) - deve bloquear usuário sem permissão de exclusão', async () => {
+    const admin = createAdmin();
+
+    admin.profile.permissions[0].canDelete = false;
+
+    prismaMock.user.findUnique.mockResolvedValue(admin);
+
+    await request(app.getHttpServer())
+      .delete('/users/1')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(403);
+
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+  });
+
+  // CRUD DE USUÁRIOS
+
   it('/users (GET) - deve listar os usuários', () => {
-    prismaMock.user.findMany.mockResolvedValue([
+    const users = [
       { id: 1, name: 'Luan' },
       { id: 2, name: 'Vinicius' },
-    ]);
+    ];
+
+    prismaMock.user.findMany.mockResolvedValue(users);
 
     return request(app.getHttpServer())
       .get('/users')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200)
-      .expect([
-        { id: 1, name: 'Luan' },
-        { id: 2, name: 'Vinicius' },
-      ]);
+      .expect(users);
   });
 
   it('/users/total (GET) - deve retornar o total', () => {
@@ -69,39 +312,52 @@ describe('AppController (e2e)', () => {
 
     return request(app.getHttpServer())
       .get('/users/total')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200)
       .expect({ total: 2 });
   });
 
   it('/users/1 (GET) - deve buscar um usuário', () => {
-    prismaMock.user.findUnique.mockResolvedValue({
-      id: 1,
-      name: 'Luan',
-    });
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(createAdmin())
+      .mockResolvedValueOnce({
+        id: 1,
+        name: 'Luan',
+      });
 
     return request(app.getHttpServer())
       .get('/users/1')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200)
       .expect({ id: 1, name: 'Luan' });
   });
 
   it('/users (POST) - deve cadastrar um usuário', () => {
-    prismaMock.user.create.mockResolvedValue({
-      id: 3,
+    const user = {
+      id: 4,
       name: 'Pedro',
-    });
+      email: createUserDto.email,
+      active: false,
+    };
+
+    prismaMock.user.create.mockResolvedValue(user);
 
     return request(app.getHttpServer())
       .post('/users')
-      .send({ name: 'Pedro' })
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send(createUserDto)
       .expect(201)
-      .expect({ id: 3, name: 'Pedro' });
+      .expect(user);
   });
 
   it('/users (POST) - deve rejeitar um nome vazio', async () => {
     await request(app.getHttpServer())
       .post('/users')
-      .send({ name: '' })
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        ...createUserDto,
+        name: '',
+      })
       .expect(400);
 
     expect(prismaMock.user.create).not.toHaveBeenCalled();
@@ -110,16 +366,40 @@ describe('AppController (e2e)', () => {
   it('/users (POST) - deve rejeitar propriedades extras', async () => {
     await request(app.getHttpServer())
       .post('/users')
-      .send({ name: 'Pedro', admin: true })
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        ...createUserDto,
+        admin: true,
+      })
       .expect(400);
 
     expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
-  it('/users/999 (GET) - deve retornar usuário não encontrado', () => {
-    prismaMock.user.findUnique.mockResolvedValue(null);
+  it('/users (POST) - deve rejeitar e-mail duplicado', () => {
+    const error = new Prisma.PrismaClientKnownRequestError('E-mail duplicado', {
+      code: 'P2002',
+      clientVersion: '7.10.1',
+    });
 
-    return request(app.getHttpServer()).get('/users/999').expect(404);
+    prismaMock.user.create.mockRejectedValue(error);
+
+    return request(app.getHttpServer())
+      .post('/users')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send(createUserDto)
+      .expect(409);
+  });
+
+  it('/users/999 (GET) - deve retornar usuário não encontrado', () => {
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(createAdmin())
+      .mockResolvedValueOnce(null);
+
+    return request(app.getHttpServer())
+      .get('/users/999')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(404);
   });
 
   it('/users/1 (PATCH) - deve atualizar um usuário', () => {
@@ -130,26 +410,34 @@ describe('AppController (e2e)', () => {
 
     return request(app.getHttpServer())
       .patch('/users/1')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({ name: 'Luan Cruz' })
       .expect(200)
       .expect({ id: 1, name: 'Luan Cruz' });
   });
 
   it('/users/1 (DELETE) - deve excluir um usuário', () => {
-    const user = { id: 1, name: 'Luan' };
+    const user = {
+      id: 1,
+      name: 'Luan',
+    };
 
     prismaMock.user.delete.mockResolvedValue(user);
 
     return request(app.getHttpServer())
       .delete('/users/1')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200)
       .expect(user);
   });
 
   it('/users/abc (GET) - deve rejeitar um ID inválido', async () => {
-    await request(app.getHttpServer()).get('/users/abc').expect(400);
+    await request(app.getHttpServer())
+      .get('/users/abc')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(400);
 
-    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('/users/999 (PATCH) - deve retornar 404 ao receber P2025', () => {
@@ -165,6 +453,7 @@ describe('AppController (e2e)', () => {
 
     return request(app.getHttpServer())
       .patch('/users/999')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({ name: 'Pedro' })
       .expect(404)
       .expect({
@@ -187,6 +476,7 @@ describe('AppController (e2e)', () => {
 
     return request(app.getHttpServer())
       .delete('/users/999')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(404)
       .expect({
         message: 'Usuário não encontrado',
@@ -202,6 +492,7 @@ describe('AppController (e2e)', () => {
 
     return request(app.getHttpServer())
       .patch('/users/1')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({ name: 'Pedro' })
       .expect(500)
       .expect({
@@ -215,13 +506,25 @@ describe('AppController (e2e)', () => {
       new Error('Falha de conexão com o banco'),
     );
 
-    return request(app.getHttpServer()).delete('/users/1').expect(500).expect({
-      statusCode: 500,
-      message: 'Internal server error',
-    });
+    return request(app.getHttpServer())
+      .delete('/users/1')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(500)
+      .expect({
+        statusCode: 500,
+        message: 'Internal server error',
+      });
   });
 
   afterEach(async () => {
-    await app.close();
+    await app?.close();
+  });
+
+  afterAll(() => {
+    if (originalJwtSecret === undefined) {
+      delete process.env.JWT_SECRET;
+    } else {
+      process.env.JWT_SECRET = originalJwtSecret;
+    }
   });
 });

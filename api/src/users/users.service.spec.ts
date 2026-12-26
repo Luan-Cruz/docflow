@@ -1,18 +1,40 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UsersService } from './users.service';
-import { NotFoundException } from '@nestjs/common';
+import {
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '../generated/prisma/client';
+import * as bcrypt from 'bcrypt';
 
 describe('UsersService', () => {
   let service: UsersService;
+
+  const userSelect = {
+    id: true,
+    name: true,
+    email: true,
+    active: true,
+    createdAt: true,
+    updatedAt: true,
+  };
+
+  const createUserDto = {
+    name: 'Pedro',
+    email: 'pedro@example.com',
+    password: 'SenhaTeste123',
+  };
+
+  const passwordMatcher: unknown = expect.any(String);
 
   const prismaMock = {
     user: {
       findMany: jest.fn(),
       findUnique: jest.fn(),
       count: jest.fn(),
-      create: jest.fn(),
+      create: jest.fn<Promise<unknown>, [Prisma.UserCreateArgs]>(),
       update: jest.fn(),
       delete: jest.fn(),
     },
@@ -38,22 +60,93 @@ describe('UsersService', () => {
     expect(service).toBeDefined();
   });
 
-  it('deve cadastrar um novo usuário', async () => {
+  it('deve cadastrar um novo usuário com senha protegida', async () => {
     prismaMock.user.create.mockResolvedValue({
       id: 3,
       name: 'Pedro',
+      email: 'pedro@example.com',
+      active: false,
     });
 
-    const user = await service.create('Pedro');
+    const user = await service.create(createUserDto);
 
     expect(user.id).toBe(3);
     expect(user.name).toBe('Pedro');
+    expect(user.active).toBe(false);
+    expect(user).not.toHaveProperty('password');
 
     expect(prismaMock.user.create).toHaveBeenCalledWith({
       data: {
         name: 'Pedro',
+        email: 'pedro@example.com',
+        password: passwordMatcher,
+        active: false,
       },
+      select: userSelect,
     });
+
+    const savedPassword =
+      prismaMock.user.create.mock.calls[0]?.[0].data.password;
+
+    expect(typeof savedPassword).toBe('string');
+
+    if (typeof savedPassword !== 'string') {
+      throw new Error('Hash da senha não foi gerado corretamente');
+    }
+
+    expect(savedPassword).not.toBe(createUserDto.password);
+
+    expect(await bcrypt.compare(createUserDto.password, savedPassword)).toBe(
+      true,
+    );
+  });
+
+  it('deve normalizar o e-mail antes de cadastrar', async () => {
+    prismaMock.user.create.mockResolvedValue({
+      id: 3,
+      name: 'Pedro',
+      email: 'pedro@example.com',
+      active: false,
+    });
+
+    await service.create({
+      ...createUserDto,
+      email: ' PEDRO@EXAMPLE.COM ',
+    });
+
+    expect(prismaMock.user.create).toHaveBeenCalledWith({
+      data: {
+        name: 'Pedro',
+        email: 'pedro@example.com',
+        password: passwordMatcher,
+        active: false,
+      },
+      select: userSelect,
+    });
+  });
+
+  it('deve bloquear cadastro com e-mail duplicado', async () => {
+    const error = new Prisma.PrismaClientKnownRequestError('E-mail duplicado', {
+      code: 'P2002',
+      clientVersion: '7.10.1',
+    });
+
+    prismaMock.user.create.mockRejectedValue(error);
+
+    await expect(service.create(createUserDto)).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('deve bloquear senha maior que 72 bytes', async () => {
+    await expect(
+      service.create({
+        ...createUserDto,
+        password: 'a'.repeat(73),
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
   it('deve listar todos os usuários', async () => {
@@ -67,7 +160,10 @@ describe('UsersService', () => {
     const result = await service.findAll();
 
     expect(result).toEqual(users);
-    expect(prismaMock.user.findMany).toHaveBeenCalledTimes(1);
+
+    expect(prismaMock.user.findMany).toHaveBeenCalledWith({
+      select: userSelect,
+    });
   });
 
   it('deve buscar um usuário pelo ID', async () => {
@@ -81,9 +177,8 @@ describe('UsersService', () => {
     expect(user.name).toBe('Luan');
 
     expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
-      where: {
-        id: 1,
-      },
+      where: { id: 1 },
+      select: userSelect,
     });
   });
 
@@ -98,12 +193,9 @@ describe('UsersService', () => {
     expect(user.name).toBe('Luan Cruz');
 
     expect(prismaMock.user.update).toHaveBeenCalledWith({
-      where: {
-        id: 1,
-      },
-      data: {
-        name: 'Luan Cruz',
-      },
+      where: { id: 1 },
+      data: { name: 'Luan Cruz' },
+      select: userSelect,
     });
 
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
@@ -122,9 +214,8 @@ describe('UsersService', () => {
     expect(result).toEqual(user);
 
     expect(prismaMock.user.delete).toHaveBeenCalledWith({
-      where: {
-        id: 1,
-      },
+      where: { id: 1 },
+      select: userSelect,
     });
 
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
