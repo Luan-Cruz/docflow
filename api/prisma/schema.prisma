@@ -1,7 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
 
 generator client {
   provider     = "prisma-client"
@@ -14,8 +10,69 @@ datasource db {
 }
 
 model User {
-  id   Int    @id @default(autoincrement())
-  name String
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String?  @unique
+  password  String?
+  active    Boolean  @default(false)
 
+  // Relacionamento com perfil
+  profileId Int?
+  profile   Profile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([profileId])
   @@map("users")
+}
+
+model Profile {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  description String?
+
+  users       User[]
+  permissions ProfilePermission[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("profiles")
+}
+
+model Screen {
+  id          Int      @id @default(autoincrement())
+  name        String
+  key         String   @unique
+  description String?
+
+  permissions ProfilePermission[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("screens")
+}
+
+model ProfilePermission {
+  id        Int      @id @default(autoincrement())
+
+  profileId Int
+  screenId  Int
+
+  canView   Boolean  @default(false)
+  canCreate Boolean  @default(false)
+  canEdit   Boolean  @default(false)
+  canDelete Boolean  @default(false)
+
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  screen    Screen   @relation(fields: [screenId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([profileId, screenId])
+  @@index([screenId])
+  @@map("profile_permissions")
 }

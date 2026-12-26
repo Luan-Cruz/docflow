@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
 
 describe('UsersController', () => {
   let controller: UsersController;
@@ -25,7 +27,12 @@ describe('UsersController', () => {
           useValue: usersServiceMock,
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(PermissionsGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     controller = module.get<UsersController>(UsersController);
   });
@@ -69,16 +76,27 @@ describe('UsersController', () => {
   });
 
   it('deve cadastrar um usuário', async () => {
-    const user = { id: 3, name: 'Pedro' };
+    const createUserDto = {
+      name: 'Pedro',
+      email: 'pedro@example.com',
+      password: 'SenhaTeste123',
+    };
+
+    const user = {
+      id: 3,
+      name: 'Pedro',
+      email: 'pedro@example.com',
+      active: false,
+    };
 
     usersServiceMock.create.mockResolvedValue(user);
 
-    const result = await controller.create({
-      name: 'Pedro',
-    });
+    const result = await controller.create(createUserDto);
 
     expect(result).toEqual(user);
-    expect(usersServiceMock.create).toHaveBeenCalledWith('Pedro');
+    expect(result).not.toHaveProperty('password');
+
+    expect(usersServiceMock.create).toHaveBeenCalledWith(createUserDto);
   });
 
   it('deve atualizar um usuário', async () => {
