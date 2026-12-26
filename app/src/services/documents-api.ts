@@ -3,8 +3,9 @@ import axios from 'axios';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 
-const maxUploadBytes = 10 * 1024 * 1024;
-const maxRequestBytes = 11 * 1024 * 1024;
+const maxUploadMb = process.env.NEXT_PUBLIC_MAX_UPLOAD_MB === '4' ? 4 : 10;
+const maxUploadBytes = maxUploadMb * 1024 * 1024;
+const maxRequestBytes = maxUploadBytes + 1024 * 1024;
 
 export function docResponse(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -36,7 +37,7 @@ export async function proxyDocuments(
   if (request && bodyKind) {
     const length = Number(request.headers.get('content-length') ?? '0');
     if (length > maxRequestBytes) {
-      return docResponse({ message: 'Arquivo superior ao limite de 10 MB.' }, 413);
+      return docResponse({ message: `Arquivo superior ao limite de ${maxUploadMb} MB.` }, 413);
     }
 
     try {
@@ -49,7 +50,7 @@ export async function proxyDocuments(
         }
 
         if (file.size > maxUploadBytes) {
-          return docResponse({ message: 'Arquivo superior a 10 MB.' }, 413);
+          return docResponse({ message: `Arquivo superior a ${maxUploadMb} MB.` }, 413);
         }
 
         body = data;

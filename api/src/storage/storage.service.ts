@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { randomUUID } from 'node:crypto';
+import { uploadLimitMb } from './upload-limit';
 import 'dotenv/config';
 
 @Injectable()
@@ -30,8 +31,9 @@ export class StorageService {
   }
 
   async upload(buffer: Buffer, mimeType: string): Promise<string> {
-    if (!buffer.length || buffer.length > 10 * 1024 * 1024) {
-      throw new BadRequestException('Arquivo vazio ou superior a 10 MB.');
+    const maxMb = uploadLimitMb();
+    if (!buffer.length || buffer.length > maxMb * 1024 * 1024) {
+      throw new BadRequestException(`Arquivo vazio ou superior a ${maxMb} MB.`);
     }
     // Inicialmente aceitamos apenas PDF; validamos também a assinatura básica.
     if (

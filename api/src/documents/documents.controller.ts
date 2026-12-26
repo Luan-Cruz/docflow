@@ -18,6 +18,7 @@ import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequirePermission } from '../auth/decorators/require-permission.decorator';
+import { uploadLimitMb } from '../storage/upload-limit';
 import { CreateDocumentDto } from './dto/create-document.dto';
 import { MoveDocumentDto } from './dto/move-document.dto';
 import { ReceiveDocumentDto } from './dto/receive-document.dto';
@@ -79,7 +80,7 @@ export class DocumentsController {
   @UseInterceptors(
     FileInterceptor('file', {
       limits: {
-        fileSize: 10 * 1024 * 1024,
+        fileSize: uploadLimitMb() * 1024 * 1024,
         files: 1,
         fields: 3,
       },
